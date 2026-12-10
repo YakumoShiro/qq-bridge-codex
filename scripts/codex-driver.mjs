@@ -375,8 +375,8 @@ ${ownerNote}${localExtra ? `\n\n${localExtra}` : ''}
   {"batch": [{"reply": "msgId1", "messages": ["回第一人"]}, {"reply": "msgId2", "messages": ["回第二人"]}]}
 - 偷图/收藏表情（可选，可与 messages 同发）：
   {"messages": ["这张图不错收了"], "collectSticker": "msgId::含义::标签"}
-- 触发 AI 画图/自拍（可选，画自己时 selfRef 设 true，可先附一句“稍等我画一下”）：
-  {"messages": ["稍等我画一下"], "draw": {"prompt": "详细的中文或英文画面描述", "selfRef": true}}
+- 触发 AI 画图/自拍/改图（可选，画自己时 selfRef 设 true；若要基于聊天里对方发的某张照片/原图进行改图、P图或把角色合成进去，**必须填 refMsgId 为该图片消息的 messageId**，可先附一句“稍等我画一下”）：
+  {"messages": ["稍等我画一下"], "draw": {"prompt": "详细的中文或英文画面描述", "selfRef": true, "refMsgId": "可选，原图消息的messageId"}}
 - 需要联网核实资料时（仅本轮首步可用，宿主搜完后会把结果回传给你再出最终回复）：
   {"search": "精简公开搜索关键词"}
 - 场景/状态备忘（任意回复 JSON 中均可附加）："memo": "一句话当前状态"
@@ -432,6 +432,7 @@ export function parseWakeMeta(out) {
   let readThroughSeq = 0;
   let replyMsgId = '';
   const mediaMsgIds = [];
+  const recentImageMsgIds = [];
   const marker = '【本次消息快照】\n';
   const idx = out.indexOf(marker);
   if (idx >= 0) {
@@ -441,15 +442,24 @@ export function parseWakeMeta(out) {
       const snap = JSON.parse(lineEnd >= 0 ? out.slice(lineStart, lineEnd) : out.slice(lineStart));
       readThroughSeq = Number(snap?.readThroughSeq) || 0;
       const msgs = Array.isArray(snap?.messages) ? snap.messages : [];
+      const recent = Array.isArray(snap?.recent) ? snap.recent : [];
       const userMsgs = msgs.filter((m) => m && !m.isSelf);
       const target = [...userMsgs].reverse()[0] || msgs[msgs.length - 1];
       if (target) replyMsgId = String(target.messageId || target.seq || '');
+      const hasImageMedia = (m) => Boolean(m && (m.hasMedia || (Array.isArray(m.media) && m.media.length > 0) || /\[图片|\[表情/.test(String(m.text || m.plain || ''))));
       for (const m of userMsgs.slice(-3)) {
         const mid = String(m.messageId || '').trim();
-        const txt = String(m.text || m.plain || '');
-        const hasImg = Boolean(m.hasMedia || (Array.isArray(m.media) && m.media.length > 0) || /\[图片|\[表情/.test(txt));
-        if (hasImg && /^-?[1-9]\d*$/.test(mid) && !mediaMsgIds.includes(mid)) {
+        if (hasImageMedia(m) && /^-?[1-9]\d*$/.test(mid) && !mediaMsgIds.includes(mid)) {
           mediaMsgIds.push(mid);
+        }
+      }
+      // 按新到旧收集 recent + messages 中对方发来的图片消息 ID（供改图/合成自动兜底 refMsgId）
+      const allUserMsgsDesc = [...recent, ...msgs].filter((m) => m && !m.isSelf).reverse();
+      for (const m of allUserMsgsDesc) {
+        const mid = String(m.messageId || '').trim();
+        if (hasImageMedia(m) && /^-?[1-9]\d*$/.test(mid) && !recentImageMsgIds.includes(mid)) {
+          recentImageMsgIds.push(mid);
+          if (recentImageMsgIds.length >= 6) break;
         }
       }
     } catch {}
@@ -461,6 +471,7 @@ export function parseWakeMeta(out) {
     readThroughSeq,
     replyMsgId,
     mediaMsgIds: mediaMsgIds.slice(-2),
+    recentImageMsgIds,
     hasRoleCard: out.includes('【角色卡已热更新'),
   };
 }

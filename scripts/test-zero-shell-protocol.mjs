@@ -145,4 +145,34 @@ test('10. buildReplyCommandArgs 支持纯表情回复并透传 reply', () => {
   assert.ok(args.includes('--reply') && args.includes('777'));
 });
 
+test('11. draw 支持数字/别名 refMsgId，且漏填时按 prompt 或原图语境自动补齐 refMsgId', () => {
+  const numRef = parseModelActionOutput(JSON.stringify({
+    messages: ['马上画'],
+    draw: { prompt: '合成雪景', selfRef: true, refMsgId: 987654321 },
+  }));
+  assert.equal(numRef.draw.refMsgId, '987654321');
+
+  const meta = {
+    turn: 't3', key: 'private:10001', token: 'tok', readThroughSeq: 20, replyMsgId: '987654399',
+    recentImageMsgIds: ['987654321', '987654300'],
+  };
+  const omitRef = parseModelActionOutput(JSON.stringify({
+    messages: ['好呀我来合成'],
+    draw: { prompt: '把白龙放进刚才那张河边雪景原照里', selfRef: true },
+  }));
+  const { args } = buildReplyCommandArgs(meta, omitRef, '/abs/agy-reply-and-wait.mjs');
+  const drawIdx = args.indexOf('--codex-draw');
+  assert.ok(drawIdx >= 0);
+  const drawJson = JSON.parse(args[drawIdx + 1]);
+  assert.equal(drawJson.refMsgId, '987654321');
+
+  const pureSelfie = parseModelActionOutput(JSON.stringify({
+    messages: ['来啦'],
+    draw: { prompt: '白龙在星空下喝奶茶的二次元插画', selfRef: true },
+  }));
+  const selfieArgs = buildReplyCommandArgs(meta, pureSelfie, '/abs/agy-reply-and-wait.mjs').args;
+  const selfieJson = JSON.parse(selfieArgs[selfieArgs.indexOf('--codex-draw') + 1]);
+  assert.equal(selfieJson.refMsgId, undefined);
+});
+
 console.log(`\nALL ${passed} UNIT TESTS PASSED!`);

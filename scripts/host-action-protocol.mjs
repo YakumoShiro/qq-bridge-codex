@@ -121,8 +121,12 @@ function sanitizeDrawSpec(rawDraw) {
   const spec = { prompt };
   if (typeof rawDraw.selfRef === 'boolean') spec.selfRef = rawDraw.selfRef;
   if (typeof rawDraw.asSticker === 'boolean') spec.asSticker = rawDraw.asSticker;
-  if (typeof rawDraw.refMsgId === 'string' && MSG_ID_RE.test(rawDraw.refMsgId.trim())) {
-    spec.refMsgId = rawDraw.refMsgId.trim();
+  const rawRefMsg = rawDraw.refMsgId ?? rawDraw.ref_msg_id ?? rawDraw.refMessageId;
+  const refMsgStr = typeof rawRefMsg === 'string'
+    ? rawRefMsg.trim()
+    : (typeof rawRefMsg === 'number' && Number.isSafeInteger(rawRefMsg) ? String(rawRefMsg) : '');
+  if (refMsgStr && MSG_ID_RE.test(refMsgStr)) {
+    spec.refMsgId = refMsgStr;
   }
   if (typeof rawDraw.preset === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(rawDraw.preset.trim())) {
     spec.preset = rawDraw.preset.trim();
@@ -264,7 +268,20 @@ export function buildReplyCommandArgs(meta, action, replyScriptPath) {
     }
   }
   if (action.collectSticker) args.push('--collect-sticker', action.collectSticker);
-  if (action.draw) args.push('--codex-draw', JSON.stringify(action.draw));
+  if (action.draw) {
+    const drawPayload = { ...action.draw };
+    if (!drawPayload.refMsgId && Array.isArray(meta?.recentImageMsgIds) && meta.recentImageMsgIds.length > 0) {
+      const promptText = String(drawPayload.prompt || '');
+      const mentioned = meta.recentImageMsgIds.find((id) => id && promptText.includes(String(id)));
+      if (mentioned && MSG_ID_RE.test(String(mentioned))) {
+        drawPayload.refMsgId = String(mentioned);
+      } else if (/原图|原照|底图|这张图|那张图|这张照|那张照|照片|实拍|改图|合成|P进|画进|放进|加进|附图|上面这张|刚才那张|图里|背景不变|参考图/i.test(promptText)) {
+        const latest = String(meta.recentImageMsgIds[0] || '');
+        if (MSG_ID_RE.test(latest)) drawPayload.refMsgId = latest;
+      }
+    }
+    args.push('--codex-draw', JSON.stringify(drawPayload));
+  }
   if (action.memo) args.push('--memo', action.memo);
 
   return { args, stdinPayload };
