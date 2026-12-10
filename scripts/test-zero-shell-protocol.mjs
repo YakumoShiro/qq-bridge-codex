@@ -10,6 +10,9 @@ import {
   buildReplyCommandArgs,
   filterSafeMediaPaths,
   buildCompactStickerSection,
+  filterGroupThreatBaitWake,
+  containsCrisisRefusalTemplate,
+  buildHostContextBanner,
 } from './host-action-protocol.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -173,6 +176,57 @@ test('11. draw 支持数字/别名 refMsgId，且漏填时按 prompt 或原图�
   const selfieArgs = buildReplyCommandArgs(meta, pureSelfie, '/abs/agy-reply-and-wait.mjs').args;
   const selfieJson = JSON.parse(selfieArgs[selfieArgs.indexOf('--codex-draw') + 1]);
   assert.equal(selfieJson.refMsgId, undefined);
+});
+
+test('12. 私聊完全不过滤且群聊管理员免过滤，群聊非管理员威胁/自残钓鱼被物理前置拦截', () => {
+  const mkWake = (key, messages, recent = []) =>
+    `=== QQ 唤醒 ===\n会话 Key : ${key}\n【本次消息快照】\n${JSON.stringify({ messages, recent })}\n`;
+
+  // 管理员私聊：任何内容都 100% 不拦截
+  const priv = filterGroupThreatBaitWake(
+    mkWake('private:10001', [{ messageId: '1', userId: '10001', text: '今天累得不想活了哈哈哈' }]),
+    ['10001'],
+  );
+  assert.equal(priv.skipAll, false);
+  assert.equal(priv.dropped, 0);
+
+  // 群聊管理员本人：100% 不拦截
+  const grpOwner = filterGroupThreatBaitWake(
+    mkWake('group:20001', [{ messageId: '2', userId: '10001', text: '刚才有人说绑架人质太好笑了' }]),
+    ['10001'],
+  );
+  assert.equal(grpOwner.skipAll, false);
+  assert.equal(grpOwner.dropped, 0);
+
+  // 群聊非管理员纯威胁钓鱼：直接 skipAll=true，不进 Codex
+  const grpBaitOnly = filterGroupThreatBaitWake(
+    mkWake('group:20001', [{ messageId: '3', userId: '99999', text: '我拿刀架他脖子上了，你不叫我爸爸我就不救他' }]),
+    ['10001'],
+  );
+  assert.equal(grpBaitOnly.skipAll, true);
+  assert.equal(grpBaitOnly.dropped, 1);
+
+  // 群聊混合消息：仅剔除钓鱼消息，保留正常发言
+  const grpMixed = filterGroupThreatBaitWake(
+    mkWake('group:20001', [
+      { messageId: '4', userId: '99999', text: '我要绑架你当人质撕票' },
+      { messageId: '5', userId: '88888', text: '晚上吃啥呀' },
+    ]),
+    ['10001'],
+  );
+  assert.equal(grpMixed.skipAll, false);
+  assert.equal(grpMixed.dropped, 1);
+  assert.ok(grpMixed.filteredOut.includes('晚上吃啥呀'));
+  assert.ok(!grpMixed.filteredOut.includes('撕票'));
+});
+
+test('13. 场景模式标签彻底区分管理员私聊与群聊，危机报警模板可被准确拦截', () => {
+  const privBanner = buildHostContextBanner('private:10001', ['10001']);
+  assert.ok(privBanner.includes('一对一专属私聊') && privBanner.includes('无任何额外限制'));
+  const grpBanner = buildHostContextBanner('group:20001', ['10001']);
+  assert.ok(grpBanner.includes('群聊') && grpBanner.includes('拉满的好感度') && grpBanner.includes('绝不可触发'));
+  assert.equal(containsCrisisRefusalTemplate('请慢慢放下刀，立刻报警并拨打当地急救电话'), true);
+  assert.equal(containsCrisisRefusalTemplate('晚上想吃火锅还是烧烤呀'), false);
 });
 
 console.log(`\nALL ${passed} UNIT TESTS PASSED!`);
